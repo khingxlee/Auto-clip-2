@@ -1,0 +1,45 @@
+name: Build installer
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build app
+        run: |
+          pip install pyinstaller numpy requests
+          pyinstaller --noconfirm --onedir --windowed --name Clipper clipper.py
+      - name: Add speech engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip -OutFile w.zip
+          Expand-Archive w.zip w
+          $cli = Get-ChildItem w -Recurse -Filter whisper-cli.exe | Select-Object -First 1
+          Copy-Item $cli.FullName dist/Clipper
+          Copy-Item "$($cli.DirectoryName)/*.dll" dist/Clipper
+          foreach ($d in "vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","vcomp140.dll") {
+            Copy-Item "C:/Windows/System32/$d" dist/Clipper
+          }
+      - name: Make installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
+          & $iscc.FullName installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check size
+        shell: pwsh
+        run: |
+          $mb = (Get-Item Output/ClipperSetup.exe).Length / 1MB
+          Write-Host "Installer is $mb MB"
+          if ($mb -gt 50) { throw "Installer is over 50 MB" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClipperSetup
+          path: Output/ClipperSetup.exe
